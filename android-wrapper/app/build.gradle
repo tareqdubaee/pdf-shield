@@ -1,0 +1,7 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+ namespace 'com.tareqdubaee.pdfshield'
+ compileSdk 35
+ defaultConfig { applicationId 'com.tareqdubaee.pdfshield'; minSdk 23; targetSdk 34; versionCode 1; versionName '1.0' }
+}
+dependencies { implementation 'androidx.webkit:webkit:1.12.1'; implementation 'androidx.core:core:1.15.0' }
