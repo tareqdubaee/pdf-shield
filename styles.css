@@ -220,3 +220,17 @@ input:focus, select:focus {
   color: var(--primary-container);
   font-weight: 600;
 }
+
+/* --- v1.1: images thumbnails, Word tool --- */
+.dir-btn.active { background-color: var(--primary-container); color: var(--on-primary); font-weight: 600; }
+.queue-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 0.5rem; flex-shrink: 0; background: var(--bg-surface-high); }
+.page-badge { font-size: 10px; font-weight: 700; color: var(--on-primary); background: var(--primary-container); border-radius: 9999px; padding: 1px 7px; white-space: nowrap; }
+.word-preview { background: #ffffff; color: #111111; border-radius: 0.5rem; padding: 16px; max-height: 420px; overflow-y: auto; font-family: Georgia, "Times New Roman", serif; font-size: 14px; line-height: 1.55; word-wrap: break-word; }
+.word-preview h1 { font-size: 24px; margin: 0.6em 0 0.4em; }
+.word-preview h2 { font-size: 20px; margin: 0.6em 0 0.4em; }
+.word-preview h3 { font-size: 17px; margin: 0.6em 0 0.4em; }
+.word-preview p { margin: 0.45em 0; }
+.word-preview table { border-collapse: collapse; width: 100%; margin: 0.6em 0; }
+.word-preview td, .word-preview th { border: 1px solid #999999; padding: 4px 6px; }
+.word-preview img { max-width: 100%; height: auto; }
+.word-preview ul, .word-preview ol { padding-left: 1.4em; margin: 0.45em 0; }

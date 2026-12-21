@@ -6,5 +6,5 @@
   "background_color": "#111318",
   "theme_color": "#0c0e12",
   "orientation": "portrait",
-  "description": "100% offline client-side PDF merge, split, compress, and image-to-PDF toolkit."
+  "description": "100% offline client-side PDF merge, split, compress, images-to-PDF and Word to/from PDF toolkit."
 }

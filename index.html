@@ -91,6 +91,9 @@
           <button data-mode="images" class="tool-tab flex items-center gap-2 px-4 py-3 rounded-xl font-label-md shrink-0 min-h-[44px]" type="button">
             <span>Images to PDF</span>
           </button>
+          <button data-mode="word" class="tool-tab flex items-center gap-2 px-4 py-3 rounded-xl font-label-md shrink-0 min-h-[44px]" type="button">
+            <span>Word &#8646; PDF</span>
+          </button>
         </div>
       </section>
 
@@ -104,7 +107,7 @@
           </p>
           <div class="w-full flex items-center gap-2">
             <button id="btnBrowseFiles" class="flex-1 flex items-center justify-center gap-2 h-12 rounded-lg bg-surface-highest text-on-surface font-label-md hover:bg-surface-bright active:scale-98" type="button">
-              <span>Browse Files</span>
+              <span id="browseLabel">Browse Files</span>
             </button>
             <button id="btnCameraScan" class="flex items-center justify-center gap-1.5 px-4 h-12 rounded-lg bg-surface-highest text-on-surface-variant hover:text-on-surface font-label-md active:scale-98" type="button">
               <span>Camera</span>
@@ -131,6 +134,9 @@
             No files queued yet. Tap "Browse Files" or "Camera" above.
           </div>
         </div>
+        <button id="btnAddMoreImages" class="hidden w-full h-12 rounded-lg bg-surface-highest text-primary font-label-md" type="button">
+          + Add More Images
+        </button>
       </section>
 
       <!-- Tool Settings Panel -->
@@ -189,6 +195,28 @@
             <option value="LETTER">US Letter (612 × 792 pt)</option>
             <option value="FIT">Fit to Image Dimensions</option>
           </select>
+          <p class="font-body-sm text-on-surface-variant">
+            Add images in as many batches as you like with "Add More Images" or Camera — everything queued converts together into ONE PDF, one image per page, in queue order. A4/Letter pages rotate automatically for landscape images.
+          </p>
+        </div>
+
+        <!-- Word to/from PDF Settings -->
+        <div id="panel-word" class="tool-panel hidden flex-col gap-2">
+          <label class="font-label-sm text-on-surface-variant uppercase tracking-wider">Conversion Direction</label>
+          <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-surface-lowest">
+            <button data-word-dir="docx2pdf" class="dir-btn active py-2.5 px-2 rounded-lg text-center font-label-sm" type="button">Word &#8594; PDF</button>
+            <button data-word-dir="pdf2docx" class="dir-btn py-2.5 px-2 rounded-lg text-center font-label-sm text-on-surface-variant" type="button">PDF &#8594; Word</button>
+          </div>
+          <p id="wordLimitDocx" class="font-body-sm text-on-surface-variant">
+            .docx only (legacy .doc must be re-saved as .docx). Headings, lists, tables, bold/italic and images are kept, but layout is simplified — exact Word fonts, headers/footers and columns are not preserved, and text in the resulting PDF is not selectable.
+          </p>
+          <p id="wordLimitPdf" class="hidden font-body-sm text-on-surface-variant">
+            Text-based PDFs only: scanned/image PDFs have no extractable text (no OCR in this version) and will show an error instead of an empty file. Complex layouts, tables and images may not be preserved faithfully.
+          </p>
+          <div id="wordPreviewWrap" class="hidden flex-col gap-1">
+            <label class="font-label-sm text-on-surface-variant uppercase tracking-wider">Document Preview (simplified layout)</label>
+            <div id="wordPreview" dir="auto" class="word-preview"></div>
+          </div>
         </div>
       </section>
 
@@ -228,7 +256,7 @@
       <div class="rounded-xl bg-surface-container p-3 flex flex-col gap-2">
         <div class="font-label-md text-tertiary">100% Client-Side Execution</div>
         <p class="font-body-sm text-on-surface-variant">
-          All PDF merging, splitting, compression, and image-to-PDF conversion happen locally in JavaScript inside your browser tab. No files are uploaded to any external server.
+          All PDF merging, splitting, compression, image-to-PDF and Word &#8646; PDF conversion happen locally in JavaScript inside your browser tab. No files are uploaded to any external server.
         </p>
         <div class="font-label-sm text-on-surface pt-1">
           Connection status: <span id="secConnStatus" class="text-primary">Checking...</span>
