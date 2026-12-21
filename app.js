@@ -23,6 +23,25 @@
       "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js",
       "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js",
       "https://unpkg.com/jszip@3.10.1/dist/jszip.min.js"
+    ],
+    mammoth: [
+      "https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js",
+      "https://unpkg.com/mammoth@1.8.0/mammoth.browser.min.js",
+      "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"
+    ],
+    html2canvas: [
+      "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js",
+      "https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js",
+      "https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js"
+    ],
+    jspdf: [
+      "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
+      "https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js",
+      "https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js"
+    ],
+    docx: [
+      "https://cdn.jsdelivr.net/npm/docx@9.5.1/dist/index.iife.js",
+      "https://unpkg.com/docx@9.5.1/dist/index.iife.js"
     ]
   };
 
@@ -83,9 +102,37 @@
     return engineReadyPromise;
   }
 
+  let wordToPdfReadyPromise = null;
+  async function ensureWordToPdfEngine() {
+    if (window.mammoth && window.html2canvas && window.jspdf) return;
+    if (!wordToPdfReadyPromise) {
+      wordToPdfReadyPromise = (async () => {
+        if (!window.mammoth) await loadScriptWithFallback(ENGINE_SOURCES.mammoth);
+        if (!window.html2canvas) await loadScriptWithFallback(ENGINE_SOURCES.html2canvas);
+        if (!window.jspdf) await loadScriptWithFallback(ENGINE_SOURCES.jspdf);
+      })().catch((e) => { wordToPdfReadyPromise = null; throw e; });
+    }
+    return wordToPdfReadyPromise;
+  }
+
+  let pdfToWordReadyPromise = null;
+  async function ensurePdfToWordEngine() {
+    if (window.docx) return;
+    if (!pdfToWordReadyPromise) {
+      pdfToWordReadyPromise = (async () => {
+        if (!window.docx) await loadScriptWithFallback(ENGINE_SOURCES.docx);
+      })().catch((e) => { pdfToWordReadyPromise = null; throw e; });
+    }
+    return pdfToWordReadyPromise;
+  }
+
   const state = {
     mode: "merge",
     files: [],
+    queues: { merge: [], split: [], compress: [], images: [], word: [] },
+    wordDir: "docx2pdf",
+    wordPreviewForId: null,
+    wordPreviewHtml: null,
     vault: [],
     latestOutput: null,
     compression: { dpi: 100, quality: 0.58 },
@@ -124,7 +171,15 @@
       settingsTitle: "Images to PDF Settings",
       accept: "image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp",
       dropTitle: "Tap to Select Images or Scan",
-      dropDesc: "Choose JPG, PNG, or WebP images or use your camera."
+      dropDesc: "Choose JPG, PNG, or WebP images or use your camera. Add more batches any time — all convert into one PDF."
+    },
+    word: {
+      label: "Word \u21c4 PDF",
+      cta: "Convert Word to PDF",
+      settingsTitle: "Word \u21c4 PDF Settings",
+      accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      dropTitle: "Tap to Select a Word Document",
+      dropDesc: "Choose a .docx file to convert to PDF, locally on this device."
     }
   };
 
@@ -163,7 +218,13 @@
     btnSavePrefs: document.getElementById("btnSavePrefs"),
     secConnStatus: document.getElementById("secConnStatus"),
     secCacheStatus: document.getElementById("secCacheStatus"),
-    stickyActionBar: document.getElementById("stickyActionBar")
+    stickyActionBar: document.getElementById("stickyActionBar"),
+    browseLabel: document.getElementById("browseLabel"),
+    btnAddMoreImages: document.getElementById("btnAddMoreImages"),
+    wordLimitDocx: document.getElementById("wordLimitDocx"),
+    wordLimitPdf: document.getElementById("wordLimitPdf"),
+    wordPreviewWrap: document.getElementById("wordPreviewWrap"),
+    wordPreview: document.getElementById("wordPreview")
   };
 
   function formatBytes(bytes) {
@@ -174,11 +235,20 @@
   }
 
   function sanitizeFilename(raw, ext) {
-    const base = (raw || `${state.defaultPrefix}_${Date.now()}`)
+    // Keep Unicode (e.g. Arabic) names; only strip characters illegal in filenames.
+    let base = (raw || `${state.defaultPrefix}_${Date.now()}`)
       .trim()
-      .replace(/[^a-zA-Z0-9_-]+/g, "_")
-      .replace(/^_+|_+$/g, "") || "output";
-    return base.toLowerCase().endsWith(ext) ? base : `${base}${ext}`;
+      .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_")
+      .replace(/^[._\s]+|[._\s]+$/g, "") || "output";
+    if (ext && base.toLowerCase().endsWith(ext)) base = base.slice(0, -ext.length);
+    return ext ? `${base}${ext}` : base;
+  }
+
+  function currentOutputBase() {
+    if (state.mode === "word") {
+      return `${state.defaultPrefix}_${state.wordDir === "docx2pdf" ? "word_to_pdf" : "pdf_to_word"}`;
+    }
+    return `${state.defaultPrefix}_${state.mode}`;
   }
 
   function setStatus(title, message, pct = 0, meta = "", isError = false) {
@@ -219,7 +289,49 @@
     els.fileInput.accept = meta.accept;
     els.dropTitle.textContent = meta.dropTitle;
     els.dropDesc.textContent = meta.dropDesc;
-    els.outputNameInput.value = `${state.defaultPrefix}_${newMode}`;
+    state.files = state.queues[newMode];
+    els.outputNameInput.value = currentOutputBase();
+    if (newMode === "word") updateWordDirectionUI();
+    renderQueue();
+  }
+
+  function updateWordDirectionUI() {
+    const toPdf = state.wordDir === "docx2pdf";
+    document.querySelectorAll(".dir-btn").forEach((btn) => {
+      const active = btn.dataset.wordDir === state.wordDir;
+      btn.classList.toggle("active", active);
+      btn.classList.toggle("text-on-surface-variant", !active);
+    });
+    els.wordLimitDocx.classList.toggle("hidden", !toPdf);
+    els.wordLimitPdf.classList.toggle("hidden", toPdf);
+    if (state.mode === "word") {
+      els.btnPrimaryLabel.textContent = toPdf ? "Convert Word to PDF" : "Convert PDF to Word";
+      els.fileInput.accept = toPdf
+        ? ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        : "application/pdf,.pdf";
+      els.dropTitle.textContent = toPdf ? "Tap to Select a Word Document" : "Tap to Select a PDF File";
+      els.dropDesc.textContent = toPdf
+        ? "Choose a .docx file to convert to PDF, locally on this device."
+        : "Choose a text-based PDF to convert to a Word (.docx) file, locally on this device.";
+      els.outputNameInput.value = currentOutputBase();
+    }
+    if (!toPdf) els.wordPreviewWrap.classList.add("hidden");
+    else if (state.wordPreviewHtml) els.wordPreviewWrap.classList.remove("hidden");
+  }
+
+  function setWordDirection(dir) {
+    if (dir !== "docx2pdf" && dir !== "pdf2docx") return;
+    if (state.wordDir !== dir) {
+      state.wordDir = dir;
+      // The queued file type differs per direction; start that queue fresh.
+      state.queues.word = [];
+      state.files = state.queues.word;
+      state.wordPreviewHtml = null;
+      state.wordPreviewForId = null;
+      els.wordPreview.innerHTML = "";
+    }
+    updateWordDirectionUI();
+    renderQueue();
   }
 
   function setNav(viewName) {
@@ -251,18 +363,44 @@
   async function addFiles(fileList) {
     const incoming = Array.from(fileList || []);
     if (!incoming.length) return;
+    let added = 0;
 
     for (const f of incoming) {
-      const isPdf = f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
-      const isImg = f.type.startsWith("image/") || /\.(jpe?g|png|webp)$/i.test(f.name);
+      const lower = f.name.toLowerCase();
+      const isPdf = f.type === "application/pdf" || lower.endsWith(".pdf");
+      const isImg = (f.type.startsWith("image/") || /\.(jpe?g|png|webp)$/i.test(f.name)) &&
+        !/\.(gif|bmp|tiff?|svg|heic|heif)$/i.test(f.name);
+      const isDocx = lower.endsWith(".docx") ||
+        f.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+      const isLegacyDoc = lower.endsWith(".doc") && !isDocx;
 
       if (state.mode === "images" && !isImg) {
-        setStatus("Unsupported File", `"${f.name}" is not a supported image (JPG, PNG, WebP).`, 0, "", true);
+        setStatus("Unsupported File", `"${f.name}" is not a supported image (JPG, PNG, WebP). Your queued images were kept.`, 0, "", true);
         continue;
       }
-      if (state.mode !== "images" && !isPdf) {
+      if (state.mode === "word" && state.wordDir === "docx2pdf") {
+        if (isLegacyDoc) {
+          setStatus("Legacy .doc Not Supported", `"${f.name}" is an old binary Word file. Open it in Word and re-save as .docx, then try again.`, 0, "", true);
+          continue;
+        }
+        if (!isDocx) {
+          setStatus("Unsupported File", `"${f.name}" is not a .docx Word document.`, 0, "", true);
+          continue;
+        }
+      } else if (state.mode === "word" && state.wordDir === "pdf2docx" && !isPdf) {
         setStatus("Unsupported File", `"${f.name}" is not a PDF file.`, 0, "", true);
         continue;
+      } else if (state.mode !== "images" && state.mode !== "word" && !isPdf) {
+        setStatus("Unsupported File", `"${f.name}" is not a PDF file.`, 0, "", true);
+        continue;
+      }
+
+      // Word tool converts one document at a time: a new selection replaces the old.
+      if (state.mode === "word") {
+        state.queues.word = [];
+        state.files = state.queues.word;
+        state.wordPreviewHtml = null;
+        state.wordPreviewForId = null;
       }
 
       const pageCount = isPdf ? await inspectPdfPageCount(f) : null;
@@ -272,13 +410,24 @@
         name: f.name,
         size: f.size,
         pageCount,
-        kind: isPdf ? "PDF" : "IMG"
+        kind: isDocx ? "DOCX" : isPdf ? "PDF" : "IMG",
+        thumbUrl: state.mode === "images" ? URL.createObjectURL(f) : null
       });
+      added++;
     }
 
     els.fileInput.value = "";
     els.cameraInput.value = "";
     renderQueue();
+
+    if (added && state.mode === "images") {
+      setStatus("Images Queued", `${state.files.length} image(s) queued = ${state.files.length} page(s). Use "Add More Images" or Camera to append more, reorder if needed, then create one PDF.`, 0);
+    }
+    if (added && state.mode === "word" && state.wordDir === "docx2pdf" && state.files.length) {
+      previewWordDocument(state.files[0]).catch((err) => {
+        setStatus("Preview Failed", err && err.message ? err.message : "Could not read this .docx file.", 0, "", true);
+      });
+    }
   }
 
   function moveFile(index, delta) {
@@ -288,17 +437,43 @@
     const [item] = copy.splice(index, 1);
     copy.splice(target, 0, item);
     state.files = copy;
+    state.queues[state.mode] = copy;
     renderQueue();
   }
 
   function removeFile(index) {
-    state.files.splice(index, 1);
+    const [removed] = state.files.splice(index, 1);
+    if (removed && removed.thumbUrl) URL.revokeObjectURL(removed.thumbUrl);
     renderQueue();
+  }
+
+  function clearQueue(mode) {
+    (state.queues[mode] || []).forEach((item) => {
+      if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
+    });
+    state.queues[mode] = [];
+    if (state.mode === mode) state.files = state.queues[mode];
+    if (mode === "word") {
+      state.wordPreviewHtml = null;
+      state.wordPreviewForId = null;
+      els.wordPreview.innerHTML = "";
+      els.wordPreviewWrap.classList.add("hidden");
+    }
   }
 
   function renderQueue() {
     const totalBytes = state.files.reduce((acc, item) => acc + item.size, 0);
-    els.queueSummary.textContent = `${state.files.length} ${state.files.length === 1 ? "file" : "files"} • ${formatBytes(totalBytes)}`;
+    if (state.mode === "images") {
+      els.queueSummary.textContent = `${state.files.length} image${state.files.length === 1 ? "" : "s"} = ${state.files.length} page${state.files.length === 1 ? "" : "s"} \u2022 ${formatBytes(totalBytes)}`;
+    } else {
+      els.queueSummary.textContent = `${state.files.length} ${state.files.length === 1 ? "file" : "files"} \u2022 ${formatBytes(totalBytes)}`;
+    }
+    if (els.btnAddMoreImages) {
+      els.btnAddMoreImages.classList.toggle("hidden", !(state.mode === "images" && state.files.length > 0));
+    }
+    if (els.browseLabel) {
+      els.browseLabel.textContent = state.mode === "images" && state.files.length > 0 ? "Add More Images" : "Browse Files";
+    }
 
     if (!state.files.length) {
       els.queueList.innerHTML = `<div class="rounded-xl bg-surface-container p-4 text-center font-body-sm text-on-surface-variant">No files queued yet. Tap "Browse Files" or "Camera" above.</div>`;
@@ -307,24 +482,27 @@
 
     els.queueList.innerHTML = state.files
       .map((item, idx) => {
-        const pageBadge = item.pageCount ? ` • ${item.pageCount}p` : "";
+        const pageBadge = item.pageCount ? ` \u2022 ${item.pageCount}p` : "";
         const upDisabled = idx === 0 ? "disabled" : "";
         const downDisabled = idx === state.files.length - 1 ? "disabled" : "";
+        const thumb = item.thumbUrl
+          ? `<img class="queue-thumb" src="${item.thumbUrl}" alt="" />`
+          : `<div class="w-11 h-11 rounded-lg bg-surface-high flex items-center justify-center shrink-0 font-label-sm text-primary-container">${item.kind}</div>`;
+        const pageTag = state.mode === "images" ? `<span class="page-badge">Page ${idx + 1}</span>` : "";
         return `
           <div class="flex flex-col rounded-xl bg-surface-container p-3 shadow-sm gap-2">
             <div class="flex items-center justify-between gap-2 min-w-0">
-              <div class="w-11 h-11 rounded-lg bg-surface-high flex items-center justify-center shrink-0 font-label-sm text-primary-container">
-                ${item.kind}
-              </div>
+              ${thumb}
               <div class="flex flex-col min-w-0 flex-1">
                 <span class="font-label-md text-on-surface font-semibold truncate">${escapeHtml(item.name)}</span>
                 <span class="font-label-sm text-on-surface-variant">${formatBytes(item.size)}${pageBadge}</span>
               </div>
+              ${pageTag}
             </div>
             <div class="flex items-center justify-end gap-2">
-              <button type="button" data-action="up" data-idx="${idx}" ${upDisabled} class="w-11 h-11 rounded-lg bg-surface-high text-on-surface font-label-md disabled:opacity-40" aria-label="Move Up">↑</button>
-              <button type="button" data-action="down" data-idx="${idx}" ${downDisabled} class="w-11 h-11 rounded-lg bg-surface-high text-on-surface font-label-md disabled:opacity-40" aria-label="Move Down">↓</button>
-              <button type="button" data-action="del" data-idx="${idx}" class="w-11 h-11 rounded-lg bg-error-container text-on-error-container font-label-md" aria-label="Remove File">✕</button>
+              <button type="button" data-action="up" data-idx="${idx}" ${upDisabled} class="w-11 h-11 rounded-lg bg-surface-high text-on-surface font-label-md disabled:opacity-40" aria-label="Move Up">\u2191</button>
+              <button type="button" data-action="down" data-idx="${idx}" ${downDisabled} class="w-11 h-11 rounded-lg bg-surface-high text-on-surface font-label-md disabled:opacity-40" aria-label="Move Down">\u2193</button>
+              <button type="button" data-action="del" data-idx="${idx}" class="w-11 h-11 rounded-lg bg-error-container text-on-error-container font-label-md" aria-label="Remove File">\u2715</button>
             </div>
           </div>
         `;
@@ -611,7 +789,8 @@
         const pg = pdfDoc.addPage([iw, ih]);
         pg.drawImage(embedded, { x: 0, y: 0, width: iw, height: ih });
       } else {
-        const [pw, ph] = pageSize === "LETTER" ? [612, 792] : [595.28, 841.89];
+        let [pw, ph] = pageSize === "LETTER" ? [612, 792] : [595.28, 841.89];
+        if (iw > ih) [pw, ph] = [ph, pw]; // landscape image -> landscape page
         const margin = 24;
         const maxW = pw - margin * 2;
         const maxH = ph - margin * 2;
@@ -631,6 +810,204 @@
       blob: new Blob([outBytes], { type: "application/pdf" }),
       filename: sanitizeFilename(els.outputNameInput.value, ".pdf"),
       summary: `Created PDF from ${state.files.length} image(s) (${formatBytes(outBytes.byteLength)}).`
+    };
+  }
+
+  // ---------- Word <-> PDF ----------
+  function sanitizeWordHtml(html) {
+    const doc = new DOMParser().parseFromString(html || "", "text/html");
+    doc.querySelectorAll("script,style,iframe,object,embed,link,meta,form,input,button,video,audio,source").forEach((el) => el.remove());
+    doc.querySelectorAll("*").forEach((el) => {
+      Array.from(el.attributes).forEach((attr) => {
+        const name = attr.name.toLowerCase();
+        const value = (attr.value || "").trim().toLowerCase();
+        if (name.startsWith("on") || name === "style") el.removeAttribute(attr.name);
+        else if ((name === "href" || name === "src") && value.startsWith("javascript:")) el.removeAttribute(attr.name);
+        else if (el.tagName === "IMG" && name === "src" && !value.startsWith("data:image/")) el.removeAttribute(attr.name);
+        else if (el.tagName === "A" && name === "href" && !/^(https?:|mailto:|#)/.test(value)) el.removeAttribute(attr.name);
+      });
+    });
+    return doc.body.innerHTML;
+  }
+
+  async function convertDocxToHtml(entry) {
+    await ensureWordToPdfEngine();
+    const buf = await entry.file.arrayBuffer();
+    const result = await window.mammoth.convertToHtml({ arrayBuffer: buf });
+    return sanitizeWordHtml(result.value || "");
+  }
+
+  async function previewWordDocument(entry) {
+    setStatus("Reading Word Document", `Converting "${entry.name}" for preview...`, 30);
+    const html = await convertDocxToHtml(entry);
+    state.wordPreviewHtml = html;
+    state.wordPreviewForId = entry.id;
+    els.wordPreview.innerHTML = html || "<p>(Empty document)</p>";
+    els.wordPreviewWrap.classList.remove("hidden");
+    setStatus("Preview Ready", "Check the simplified layout below, then Convert Word to PDF.", 0);
+    return html;
+  }
+
+  async function runWordToPdf() {
+    if (state.files.length !== 1) {
+      throw new Error("Select exactly 1 .docx Word document.");
+    }
+    const entry = state.files[0];
+    setStatus("Converting Word to PDF", "Reading document locally...", 15);
+    let html = state.wordPreviewForId === entry.id && state.wordPreviewHtml
+      ? state.wordPreviewHtml
+      : await previewWordDocument(entry);
+    if (!html || !html.replace(/<[^>]+>/g, "").trim()) {
+      throw new Error("This .docx appears to contain no readable content.");
+    }
+
+    // Render at A4 width off-screen so output resolution does not depend on phone screen width.
+    const stage = document.createElement("div");
+    stage.className = "word-preview";
+    stage.setAttribute("dir", "auto");
+    stage.style.cssText = "position:absolute;left:-10000px;top:0;width:794px;max-height:none;overflow:visible;padding:56px 64px;";
+    stage.innerHTML = html;
+    document.body.appendChild(stage);
+    try {
+      await Promise.all(Array.from(stage.querySelectorAll("img")).map((img) =>
+        img.complete ? Promise.resolve() : new Promise((res) => { img.onload = res; img.onerror = res; })
+      ));
+      setStatus("Converting Word to PDF", "Rendering pages...", 45);
+      const canvas = await window.html2canvas(stage, { scale: 2, backgroundColor: "#ffffff", logging: false });
+      const { jsPDF } = window.jspdf;
+      const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+      const margin = 10;
+      const contentW = 210 - margin * 2;
+      const contentH = 297 - margin * 2;
+      const slicePx = Math.floor(canvas.width * (contentH / contentW));
+      const totalPages = Math.max(1, Math.ceil(canvas.height / slicePx));
+      const slice = document.createElement("canvas");
+      const sctx = slice.getContext("2d");
+      for (let page = 0; page < totalPages; page++) {
+        setStatus("Converting Word to PDF", `Building page ${page + 1} of ${totalPages}...`,
+          55 + Math.round(((page + 1) / totalPages) * 40), `${page + 1}/${totalPages}`);
+        const y = page * slicePx;
+        const h = Math.min(slicePx, canvas.height - y);
+        slice.width = canvas.width;
+        slice.height = h;
+        sctx.fillStyle = "#ffffff";
+        sctx.fillRect(0, 0, slice.width, slice.height);
+        sctx.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
+        if (page > 0) pdf.addPage();
+        pdf.addImage(slice.toDataURL("image/jpeg", 0.92), "JPEG", margin, margin, contentW, contentW * (h / canvas.width));
+      }
+      const blob = pdf.output("blob");
+      return {
+        blob,
+        filename: sanitizeFilename(els.outputNameInput.value, ".pdf"),
+        summary: `Converted "${entry.name}" to a ${totalPages}-page PDF (${formatBytes(blob.size)}). Layout simplified; PDF text is not selectable.`
+      };
+    } finally {
+      stage.remove();
+    }
+  }
+
+  async function runPdfToWord() {
+    if (state.files.length !== 1) {
+      throw new Error("Select exactly 1 PDF file to convert to Word.");
+    }
+    await ensurePdfToWordEngine();
+    const entry = state.files[0];
+    const bytes = await entry.file.arrayBuffer();
+    const pdfDoc = await window.pdfjsLib.getDocument({ data: bytes }).promise;
+    const pagesLines = [];
+    let totalChars = 0;
+    try {
+      for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
+        setStatus("Converting PDF to Word", `Extracting text from page ${pageNum} of ${pdfDoc.numPages}...`,
+          Math.round((pageNum / pdfDoc.numPages) * 70), `${pageNum}/${pdfDoc.numPages}`);
+        const page = await pdfDoc.getPage(pageNum);
+        const tc = await page.getTextContent();
+        const items = tc.items
+          .filter((it) => it.str && it.str.trim())
+          .map((it) => ({
+            str: it.str,
+            x: it.transform[4],
+            y: it.transform[5],
+            size: Math.hypot(it.transform[2], it.transform[3]) || it.height || 12,
+            width: it.width || 0
+          }))
+          .sort((a, b) => (Math.abs(b.y - a.y) > 2 ? b.y - a.y : a.x - b.x));
+        const lines = [];
+        for (const it of items) {
+          const line = lines.find((l) => Math.abs(l.y - it.y) <= Math.max(2, it.size * 0.5));
+          if (line) line.items.push(it);
+          else lines.push({ y: it.y, size: it.size, items: [it] });
+        }
+        const textLines = lines
+          .sort((a, b) => b.y - a.y)
+          .map((l) => {
+            const parts = l.items.sort((a, b) => a.x - b.x);
+            let text = "";
+            let prevEnd = null;
+            for (const part of parts) {
+              if (prevEnd !== null && part.x - prevEnd > part.size * 0.25 && !text.endsWith(" ")) text += " ";
+              text += part.str;
+              prevEnd = part.x + part.width;
+            }
+            return { text: text.replace(/\s+/g, " ").trim(), y: l.y, size: Math.max(...parts.map((p) => p.size)) };
+          })
+          .filter((l) => l.text);
+        textLines.forEach((l) => { totalChars += l.text.length; });
+        pagesLines.push(textLines);
+        page.cleanup();
+      }
+    } finally {
+      await pdfDoc.destroy();
+    }
+
+    if (totalChars < 20) {
+      throw new Error("No extractable text found in this PDF. It looks scanned or image-based; OCR is not included in this version, so no Word file was created.");
+    }
+
+    const allSizes = pagesLines.flat().map((l) => l.size).sort((a, b) => a - b);
+    const bodySize = allSizes.length ? allSizes[Math.floor(allSizes.length / 2)] : 12;
+    const { Document, Packer, Paragraph, TextRun, HeadingLevel, PageBreak } = window.docx;
+    const children = [];
+
+    pagesLines.forEach((lines, pageIdx) => {
+      if (pageIdx > 0) children.push(new Paragraph({ children: [new PageBreak()] }));
+      let para = null;
+      const flush = () => { if (para) { children.push(para); para = null; } };
+      lines.forEach((line, i) => {
+        const ratio = bodySize ? line.size / bodySize : 1;
+        const heading = ratio >= 1.45 ? HeadingLevel.HEADING_1
+          : ratio >= 1.22 ? HeadingLevel.HEADING_2
+          : ratio >= 1.1 && line.text.length <= 90 ? HeadingLevel.HEADING_3 : null;
+        if (heading) {
+          flush();
+          children.push(new Paragraph({ heading, children: [new TextRun(line.text)] }));
+          return;
+        }
+        const prev = lines[i - 1];
+        const gap = prev ? prev.y - line.y : 0;
+        const newPara = !para || gap > line.size * 1.9;
+        if (newPara) {
+          flush();
+          para = new Paragraph({ children: [new TextRun(line.text)] });
+        } else {
+          para.addChildElement(new TextRun(" " + line.text));
+        }
+      });
+      flush();
+      if (!lines.length) children.push(new Paragraph({ children: [new TextRun("")] }));
+    });
+
+    setStatus("Converting PDF to Word", "Building .docx file...", 90);
+    const doc = new Document({ sections: [{ children }] });
+    const rawBlob = await Packer.toBlob(doc);
+    const blob = new Blob([rawBlob], {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    });
+    return {
+      blob,
+      filename: sanitizeFilename(els.outputNameInput.value, ".docx"),
+      summary: `Converted "${entry.name}" (${pagesLines.length} page(s)) to Word (${formatBytes(blob.size)}). Complex layout/tables/images may not be preserved.`
     };
   }
 
@@ -714,6 +1091,7 @@
       else if (state.mode === "split") result = await runSplit();
       else if (state.mode === "compress") result = await runCompress();
       else if (state.mode === "images") result = await runImagesToPdf();
+      else if (state.mode === "word") result = state.wordDir === "docx2pdf" ? await runWordToPdf() : await runPdfToWord();
 
       recordOutput(result);
       setStatus("Complete", `${result.summary} Ready to Download or Share.`, 100, result.filename, false);
@@ -746,7 +1124,14 @@
     els.rangeInputWrap.classList.toggle("hidden", els.splitModeSelect.value !== "range");
   });
 
+  document.querySelectorAll(".dir-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setWordDirection(btn.dataset.wordDir));
+  });
+
   els.btnBrowseFiles.addEventListener("click", () => els.fileInput.click());
+  if (els.btnAddMoreImages) {
+    els.btnAddMoreImages.addEventListener("click", () => els.fileInput.click());
+  }
   els.btnCameraScan.addEventListener("click", () => {
     if (state.mode !== "images") setMode("images");
     els.cameraInput.click();
@@ -756,7 +1141,7 @@
   els.cameraInput.addEventListener("change", (e) => addFiles(e.target.files));
 
   els.btnClearQueue.addEventListener("click", () => {
-    state.files = [];
+    clearQueue(state.mode);
     renderQueue();
   });
 
@@ -787,7 +1172,8 @@
   });
 
   els.btnPurgeAll.addEventListener("click", () => {
-    state.files = [];
+    Object.keys(state.queues).forEach((mode) => clearQueue(mode));
+    state.files = state.queues[state.mode];
     state.vault = [];
     state.latestOutput = null;
     els.btnDownloadLatest.disabled = true;
@@ -801,7 +1187,7 @@
     const cleaned = (els.defaultPrefixInput.value || "pdf_shield").trim().replace(/[^a-zA-Z0-9_-]+/g, "_") || "pdf_shield";
     state.defaultPrefix = cleaned;
     els.defaultPrefixInput.value = cleaned;
-    els.outputNameInput.value = `${cleaned}_${state.mode}`;
+    els.outputNameInput.value = currentOutputBase();
     setStatus("Preferences Saved", `Default output prefix set to "${cleaned}".`, 0);
     setNav("tools");
   });
